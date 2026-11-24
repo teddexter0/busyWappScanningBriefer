@@ -3,7 +3,8 @@ import { useEffect, useState } from "react"
 
 import "~style.css"
 
-import { getCachedBriefing } from "~lib/cache"
+import { describeCoverage } from "~lib/briefing"
+import { clearCachedBriefing, getCachedBriefing } from "~lib/cache"
 import { getSettings, saveSettings, TIME_WINDOWS } from "~lib/settings"
 import type { Briefing, BrieferSettings, SummarizeRequest, SummarizeResponse } from "~types"
 
@@ -32,7 +33,7 @@ export default function Popup() {
 
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-      if (!tab.id || !tab.url?.startsWith("https://web.whatsapp.com/")) {
+      if (!tab?.id || !tab.url?.startsWith("https://web.whatsapp.com/")) {
         setError("Open WhatsApp Web, then run the briefing.")
         return
       }
@@ -53,6 +54,32 @@ export default function Popup() {
       setError("Refresh WhatsApp Web after installing the extension, then try again.")
     } finally {
       setBusy(false)
+    }
+  }
+
+  function playBriefing() {
+    if (!briefing || !settings) return
+    speechSynthesis.cancel()
+    const utterance = new SpeechSynthesisUtterance(briefing.script)
+    utterance.rate = settings.narrationRate
+    const voices = speechSynthesis.getVoices().filter((item) => item.localService)
+    const voice = voices.find((item) => item.name === settings.voiceName) ??
+      voices.find((item) => item.default) ?? voices[0]
+    if (!voice) {
+      setError("No offline narration voice is available in this browser.")
+      return
+    }
+    utterance.voice = voice
+    speechSynthesis.speak(utterance)
+  }
+
+  async function clearBriefing() {
+    try {
+      await clearCachedBriefing()
+      speechSynthesis.cancel()
+      setBriefing(undefined)
+    } catch {
+      setError("The saved briefing couldn't be cleared.")
     }
   }
 
@@ -89,6 +116,7 @@ export default function Popup() {
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquareText className="h-4 w-4" />}
           Summarize Unreads
         </button>
+        <p className="text-xs text-muted">Scans the current WhatsApp chat list. Opening chats may mark them as read.</p>
 
         <div>
           <label className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted">
@@ -101,6 +129,7 @@ export default function Popup() {
                 key={item.value}
                 type="button"
                 onClick={() => void updateSettings({ ...settings, timeWindow: item.value })}
+                disabled={busy}
                 className={`rounded-md border px-3 py-2 text-left text-xs transition ${
                   settings.timeWindow === item.value
                     ? "border-mint bg-mint/10 text-ink"
@@ -121,6 +150,14 @@ export default function Popup() {
               <span>{new Date(briefing.createdAt).toLocaleString()}</span>
               <span>{briefing.source}</span>
             </div>
+            <div className="mb-3 text-xs text-muted">
+              {briefing.summaries.length
+                ? `Captured ${briefing.summaries.reduce((total, item) => total + item.unreadCount, 0)} unread across ${briefing.summaries.length} chats`
+                : "No unread messages to summarize from the current chat list in this window."}
+            </div>
+            {describeCoverage(briefing).map((note) => (
+              <p key={note} className="mb-2 text-xs text-amber-200">{note}</p>
+            ))}
             <div className="space-y-2">
               {briefing.summaries.map((item) => (
                 <div key={item.chatId} className="rounded-md border border-line bg-white/[0.03] p-3">
@@ -139,13 +176,23 @@ export default function Popup() {
 
         <button
           type="button"
-          onClick={() => briefing && speechSynthesis.speak(new SpeechSynthesisUtterance(briefing.script))}
-          disabled={!briefing}
+          onClick={playBriefing}
+          disabled={!briefing?.summaries.length || busy}
           className="flex w-full items-center justify-center gap-2 rounded-md border border-line px-3 py-2 text-sm text-muted transition hover:text-ink disabled:opacity-40"
         >
           <Play className="h-4 w-4" />
           Play Last Briefing
         </button>
+        {briefing && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void clearBriefing()}
+            className="text-xs text-muted underline hover:text-ink disabled:opacity-40"
+          >
+            Clear saved briefing
+          </button>
+        )}
       </div>
     </div>
   )

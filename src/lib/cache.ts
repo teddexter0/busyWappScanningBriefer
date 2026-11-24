@@ -12,3 +12,7 @@ export async function cacheBriefing(briefing: Briefing): Promise<void> {
 export async function getCachedBriefing(): Promise<Briefing | undefined> {
   return storage.get<Briefing>(LAST_BRIEFING_KEY)
 }
+
+export async function clearCachedBriefing(): Promise<void> {
+  await storage.remove(LAST_BRIEFING_KEY)
+}

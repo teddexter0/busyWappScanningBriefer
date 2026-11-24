@@ -1,4 +1,4 @@
-export type TimeWindow = "1h" | "3h" | "6h" | "24h" | "7d"
+export type TimeWindow = "all" | "1h" | "3h" | "6h" | "24h" | "7d"
 
 export type SummaryLength = "short" | "standard" | "detailed"
 
@@ -22,6 +22,7 @@ export type UnreadMessage = {
 export type UnreadChat = {
   id: string
   name: string
+  kind: "direct" | "group"
   unreadCount: number
   lastTimestamp?: string
   messages: UnreadMessage[]
@@ -30,9 +31,16 @@ export type UnreadChat = {
 export type ChatSummary = {
   chatId: string
   chatName: string
+  kind: "direct" | "group"
   unreadCount: number
   lastTimestamp?: string
   summary: string
+}
+
+export type ScanCoverage = {
+  skippedChats: number
+  uncapturedMessages: number
+  undatedMessages: number
 }
 
 export type Briefing = {
@@ -41,6 +49,7 @@ export type Briefing = {
   summaries: ChatSummary[]
   script: string
   source: "ollama" | "fallback" | "mixed"
+  coverage?: ScanCoverage
 }
 
 export type SummarizeRequest = {
@@ -52,4 +61,10 @@ export type SummarizeResponse = {
   ok: boolean
   briefing?: Briefing
   error?: string
+}
+
+export type LocalGenerateRequest = {
+  type: "SCANNING_BRIEFER_GENERATE"
+  model: string
+  prompt: string
 }

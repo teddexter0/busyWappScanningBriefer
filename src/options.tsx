@@ -19,7 +19,7 @@ export default function OptionsPage() {
   useEffect(() => {
     getSettings().then(setSettings)
 
-    const loadVoices = () => setVoices(speechSynthesis.getVoices())
+    const loadVoices = () => setVoices(speechSynthesis.getVoices().filter((voice) => voice.localService))
     loadVoices()
     speechSynthesis.onvoiceschanged = loadVoices
 
@@ -141,7 +141,7 @@ export default function OptionsPage() {
                   onChange={(event) => void updateSettings({ ...settings, voiceName: event.target.value || undefined })}
                   className="w-full rounded-md border border-line bg-white/[0.04] px-3 py-2 text-sm outline-none focus:border-mint"
                 >
-                  <option value="">System default</option>
+                  <option value="">Default offline voice</option>
                   {voices.map((voice) => (
                     <option key={voice.name} value={voice.name}>
                       {voice.name} ({voice.lang})

@@ -32,13 +32,10 @@
   "manifest": {
     "name": "Scanning Briefer",
     "permissions": [
-      "activeTab",
-      "storage",
-      "scripting"
+      "storage"
     ],
     "host_permissions": [
       "https://web.whatsapp.com/*",
-      "http://localhost:11434/*",
       "http://127.0.0.1:11434/*"
     ]
   }
