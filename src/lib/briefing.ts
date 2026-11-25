@@ -17,9 +17,21 @@ export function buildBriefing(
   const intro = summaries.length === 0
     ? `Hey Ted, I couldn't find unread messages to summarize${scope}.`
     : `Hey Ted, I captured ${totalUnread} unread ${totalUnread === 1 ? "message" : "messages"} across ${summaries.length} ${summaries.length === 1 ? "conversation" : "conversations"}${scope}.`
-  const lines = summaries.map((item) =>
-    `${item.chatName}${item.kind === "group" ? " group" : ""}. ${item.summary}`
-  )
+  const lines = summaries.map((item) => {
+    const heading = summaryHeading(item)
+    if (!item.details) return `${heading}. ${item.summary}`
+
+    const { timeLabel, priority, recommendation } = item.details
+    const introduction = item.kind === "direct"
+      ? `${heading} messaged you`
+      : `From ${item.chatName}`
+    return [
+      `${introduction}. ${item.summary}`,
+      timeLabel ? `${timeLabel}.` : "",
+      NARRATED_PRIORITIES[priority],
+      `I'd suggest you ${recommendation.charAt(0).toLowerCase()}${recommendation.slice(1)}`
+    ].filter(Boolean).join(" ")
+  })
   const script = [intro, ...lines].join("\n")
 
   return {
@@ -30,6 +42,24 @@ export function buildBriefing(
     source,
     coverage
   }
+}
+
+const NARRATED_PRIORITIES: Record<NonNullable<ChatSummary["details"]>["priority"], string> = {
+  Urgent: "This looks urgent.",
+  "Follow up": "This looks worth a follow-up.",
+  "Can wait": "This looks like it can wait.",
+  Casual: "This looks casual."
+}
+
+export function summaryHeading(item: ChatSummary): string {
+  const speakers = item.details?.speakers
+  if (item.kind !== "group" || !speakers?.length) return item.chatName
+
+  const [first, second, ...others] = speakers
+  const names = second ? `${first} and ${second}` : first
+  return others.length
+    ? `${names} and ${others.length} more from ${item.chatName}`
+    : `${names} from ${item.chatName}`
 }
 
 export function describeCoverage(briefing: Briefing): string[] {

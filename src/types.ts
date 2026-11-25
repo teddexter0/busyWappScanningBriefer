@@ -35,6 +35,12 @@ export type ChatSummary = {
   unreadCount: number
   lastTimestamp?: string
   summary: string
+  details?: {
+    speakers: string[]
+    timeLabel?: string
+    priority: "Urgent" | "Follow up" | "Can wait" | "Casual"
+    recommendation: string
+  }
 }
 
 export type ScanCoverage = {

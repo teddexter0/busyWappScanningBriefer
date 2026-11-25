@@ -3,7 +3,8 @@ import { useEffect, useState } from "react"
 
 import "~style.css"
 
-import { describeCoverage } from "~lib/briefing"
+import { ChatSummaryDetails } from "~components/ChatSummaryDetails"
+import { describeCoverage, summaryHeading } from "~lib/briefing"
 import { clearCachedBriefing, getCachedBriefing } from "~lib/cache"
 import { getSettings, saveSettings, TIME_WINDOWS } from "~lib/settings"
 import type { Briefing, BrieferSettings, SummarizeRequest, SummarizeResponse } from "~types"
@@ -162,12 +163,12 @@ export default function Popup() {
               {briefing.summaries.map((item) => (
                 <div key={item.chatId} className="rounded-md border border-line bg-white/[0.03] p-3">
                   <div className="mb-1 flex items-center justify-between gap-2">
-                    <div className="truncate text-sm font-medium">{item.chatName}</div>
+                    <div className="min-w-0 break-words text-sm font-medium">{summaryHeading(item)}</div>
                     <div className="shrink-0 rounded-full bg-mint/15 px-2 py-0.5 text-[11px] text-mint">
                       {item.unreadCount}
                     </div>
                   </div>
-                  <p className="text-sm leading-5 text-muted">{item.summary}</p>
+                  <ChatSummaryDetails item={item} />
                 </div>
               ))}
             </div>

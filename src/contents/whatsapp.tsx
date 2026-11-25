@@ -4,10 +4,12 @@ import { useEffect, useRef, useState } from "react"
 
 import cssUrl from "url:~style.css"
 
-import { buildBriefing, describeCoverage } from "~lib/briefing"
+import { ChatSummaryDetails } from "~components/ChatSummaryDetails"
+import { buildBriefing, describeCoverage, summaryHeading } from "~lib/briefing"
 import { cacheBriefing } from "~lib/cache"
 import { DEFAULT_SETTINGS, getSettings, saveSettings, TIME_WINDOWS, watchSettings } from "~lib/settings"
 import { summarizeChats } from "~lib/summarizer"
+import { watchRailSlot, type RailSlot } from "~lib/whatsappRail"
 import { scanUnreadChats } from "~lib/whatsappScraper"
 import type { Briefing, BrieferSettings, SummarizeRequest, SummarizeResponse } from "~types"
 
@@ -18,7 +20,6 @@ export const config: PlasmoCSConfig = {
 
 export function getStyle() {
   const style = document.createElement("style")
-  style.textContent = "#scanning-briefer { position: fixed; bottom: 20px; right: 20px; z-index: 999999; }"
 
   const cssPath = new URL(cssUrl, chrome.runtime.getURL("/")).pathname
   void fetch(chrome.runtime.getURL(cssPath))
@@ -39,12 +40,15 @@ export default function WhatsAppBrieferOverlay() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [speaking, setSpeaking] = useState(false)
+  const [railSlot, setRailSlot] = useState<RailSlot>()
   const activeScan = useRef(false)
 
   useEffect(() => {
     void getSettings().then(setSettings)
     return watchSettings(setSettings)
   }, [])
+
+  useEffect(() => watchRailSlot(setRailSlot), [])
 
   useEffect(() => {
     const listener: Parameters<typeof chrome.runtime.onMessage.addListener>[0] = (
@@ -131,23 +135,33 @@ export default function WhatsAppBrieferOverlay() {
   }
 
   return (
-    <div id="scanning-briefer" className="fixed bottom-5 right-5 z-[999999] font-sans text-ink">
-      <button
-        type="button"
-        onClick={() => void runSummary()}
-        disabled={busy}
-        title="Opens unread chats in the current list and may mark them as read"
-        className="flex items-center gap-2 rounded-full border border-line bg-panel/95 px-4 py-3 text-sm font-medium shadow-briefer backdrop-blur transition hover:border-mint/50"
-      >
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Volume2 className="h-4 w-4 text-mint" />}
-        Summarize Unreads
-      </button>
+    <div id="scanning-briefer" className="font-sans text-ink">
+      {railSlot && (
+        <button
+          type="button"
+          onClick={() => void runSummary()}
+          disabled={busy}
+          aria-label="Summarize Unreads"
+          aria-controls={open ? "scanning-briefer-panel" : undefined}
+          aria-expanded={open}
+          title="Summarize Unreads. Opens unread chats and may mark them as read."
+          style={{ top: railSlot.top, left: railSlot.left }}
+          className="fixed z-[999999] grid h-10 w-10 place-items-center rounded-full border border-mint/30 bg-panel text-mint transition hover:border-mint hover:bg-mint/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-mint disabled:opacity-60"
+        >
+          {busy ? <Loader2 aria-hidden="true" className="h-5 w-5 animate-spin" /> : <Volume2 aria-hidden="true" className="h-5 w-5" />}
+        </button>
+      )}
 
       {open && (
-        <div className="mt-3 w-[min(420px,calc(100vw-40px))] overflow-hidden rounded-lg border border-line bg-panel shadow-briefer">
+        <section
+          id="scanning-briefer-panel"
+          aria-labelledby="scanning-briefer-heading"
+          style={{ left: railSlot?.panelLeft ?? 12 }}
+          className="fixed right-3 top-3 z-[999999] flex max-h-[calc(100dvh-7rem)] max-w-[420px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-briefer"
+        >
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <div>
-              <div className="text-sm font-semibold">Unread Briefing</div>
+              <h2 id="scanning-briefer-heading" className="text-sm font-semibold">Unread Briefing</h2>
               <div className="text-xs text-muted">{currentWindow}</div>
             </div>
             <div className="flex items-center gap-1">
@@ -183,7 +197,7 @@ export default function WhatsAppBrieferOverlay() {
             </div>
           </div>
 
-          <div className="max-h-[75vh] space-y-3 overflow-y-auto p-4">
+          <div className="min-h-0 space-y-3 overflow-y-auto p-4">
             <div className="grid grid-cols-2 gap-2">
               {TIME_WINDOWS.map((item) => (
                 <button
@@ -226,13 +240,12 @@ export default function WhatsAppBrieferOverlay() {
                   briefing.summaries.map((item) => (
                     <div key={item.chatId} className="rounded-md border border-line bg-white/[0.03] p-3">
                       <div className="mb-1 flex items-center justify-between gap-3">
-                        <div className="truncate text-sm font-medium">{item.chatName}</div>
+                        <div className="min-w-0 break-words text-sm font-medium">{summaryHeading(item)}</div>
                         <div className="shrink-0 rounded-full bg-mint/15 px-2 py-0.5 text-xs text-mint">
                           {item.unreadCount} unread
                         </div>
                       </div>
-                      <p className="text-sm leading-5 text-muted">{item.summary}</p>
-                      {item.lastTimestamp && <div className="mt-2 text-[11px] text-muted/80">{item.lastTimestamp}</div>}
+                      <ChatSummaryDetails item={item} />
                     </div>
                   ))
                 )}
@@ -244,7 +257,7 @@ export default function WhatsAppBrieferOverlay() {
             ))}
             {!!briefing?.summaries.length && <div className="text-[11px] text-muted">Summary source: {briefing.source}</div>}
           </div>
-        </div>
+        </section>
       )}
     </div>
   )

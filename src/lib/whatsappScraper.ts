@@ -12,6 +12,7 @@ const CHAT_ROWS = '[role="row"], [role="listitem"], [data-testid="cell-frame-con
 const MESSAGE_NODES = ".message-in, .message-out, [data-pre-plain-text], [data-testid='msg-container']"
 const CONVERSATION = "#main, [data-testid='conversation-panel-wrapper']"
 const CONVERSATION_HEADER = "header, [role='banner'], [data-testid='conversation-header'], [data-testid='conversation-panel-header']"
+const REPLY_PREVIEW = "[data-testid='quoted-message'], [data-testid='quoted-message-container'], [data-testid='reply-preview']"
 const UNREAD_BADGE = '[aria-label*="unread" i], [data-icon="unread-count"], [data-testid="icon-unread-count"], [data-testid="unread-count"]'
 const CHAT_LOAD_TIMEOUT_MS = 5000
 
@@ -48,7 +49,8 @@ export async function scanUnreadChats(settings: BrieferSettings): Promise<{ chat
     }
 
     const incoming = getMessageRoots(conversation).filter((node) => !node.closest(".message-out"))
-    const unread = incoming.slice(-candidate.unreadCount).map(parseMessageNode).filter(isMessage)
+    const unreadNodes = incoming.slice(-candidate.unreadCount)
+    const unread = unreadNodes.map(parseMessageNode).filter(isMessage)
     coverage.uncapturedMessages += candidate.unreadCount - unread.length
 
     const messages = unread.filter((message) => {
@@ -62,7 +64,7 @@ export async function scanUnreadChats(settings: BrieferSettings): Promise<{ chat
     chats.push({
       id: `${index}:${candidate.name}`,
       name: candidate.name,
-      kind: detectChatKind(conversation, unread),
+      kind: detectChatKind(conversation, unreadNodes, unread),
       unreadCount: messages.length,
       lastTimestamp: messages.at(-1)?.timestamp,
       messages
@@ -172,17 +174,19 @@ function getMessageRoots(conversation: HTMLElement): HTMLElement[] {
 }
 
 function parseMessageNode(node: HTMLElement): UnreadMessage | undefined {
-  const metadata = node.closest("[data-pre-plain-text]") ?? node.querySelector("[data-pre-plain-text]")
+  const metadata = node.closest("[data-pre-plain-text]") ??
+    [...node.querySelectorAll("[data-pre-plain-text]")].find((element) => !element.closest(REPLY_PREVIEW))
   const raw = metadata?.getAttribute("data-pre-plain-text") ?? ""
   const match = raw.match(/^\[([^\]]+)]\s*(.+):\s*$/)
   const textScope = metadata ?? node
-  const body = textScope.querySelector<HTMLElement>(".selectable-text.copyable-text, .selectable-text, [data-testid='msg-text']")
+  const body = [...textScope.querySelectorAll<HTMLElement>(".selectable-text, [data-testid='msg-text']")]
+    .find((element) => !element.closest(REPLY_PREVIEW))
   const text = (body?.innerText || body?.textContent || "").replace(/\s+/g, " ").trim()
   const content = text || getAttachmentLabel(node)
   if (!content) return
 
   return {
-    sender: match?.[2].trim(),
+    sender: normalizeTitle(match?.[2]) || undefined,
     text: content,
     timestamp: match?.[1],
     parsedAt: match ? parseWhatsAppDate(match[1]) : undefined
@@ -224,7 +228,8 @@ function parseWhatsAppDate(timestamp: string): number | undefined {
   }
 }
 
-function detectChatKind(conversation: HTMLElement, messages: UnreadMessage[]): UnreadChat["kind"] {
+function detectChatKind(conversation: HTMLElement, nodes: HTMLElement[], messages: UnreadMessage[]): UnreadChat["kind"] {
+  if (nodes.some((node) => /@g\.us(?:_|$)/i.test(messageId(node) ?? ""))) return "group"
   const senders = new Set(messages.map(({ sender }) => sender?.trim().toLowerCase()).filter(Boolean))
   const participants = conversation.querySelector("header [data-testid='group-participants'], header [title*=', ']")
   const participantTitle = participants?.getAttribute("title")

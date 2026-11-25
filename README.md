@@ -4,9 +4,10 @@ Scanning Briefer is a Chrome and Edge extension for WhatsApp Web. It reads unrea
 
 ## Features
 
-- Floating **Summarize Unreads** button inside WhatsApp Web
+- **Summarize Unreads** launcher in WhatsApp Web's left navigation rail
 - Defaults to all unread messages, with optional 1 hour, 3 hour, 6 hour, 24 hour, and 7 day windows
-- One concise sentence per unread chat or group
+- Sender names, key points in conversation order, and message times when available
+- An estimated priority and suggested next step for each unread conversation
 - Spoken roll-up with offline browser voices and speed control
 - The most recent briefing is saved on this device and can be cleared from the popup
 - Optional local model through Ollama at `http://127.0.0.1:11434`
@@ -23,7 +24,7 @@ pnpm build
 1. Open `chrome://extensions` or `edge://extensions` and turn on Developer mode.
 2. Select **Load unpacked** and choose `build/chrome-mv3-prod`. If you already have the extension installed from that folder, select **Reload** on its card.
 3. Open or refresh [WhatsApp Web](https://web.whatsapp.com/) and wait for the Chats list to load. Select **Unread** in WhatsApp to bring more unread conversations into the rendered list.
-4. Click **Summarize Unreads** in WhatsApp or in the extension popup. To set a time window before scanning, select it in the popup first. The popup also shows the last saved briefing.
+4. Click the speaker icon in WhatsApp's left rail or **Summarize Unreads** in the browser extension popup. The popup also works when the WhatsApp layout has no room for the rail button. To set a time window before scanning, select it in the popup first. The popup shows the last saved briefing.
 
 Use `pnpm typecheck` to check TypeScript and `pnpm dev` for a development build.
 
