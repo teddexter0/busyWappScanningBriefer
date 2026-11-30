@@ -1,11 +1,14 @@
-import { getWindowMs } from "~lib/settings"
-import type { BrieferSettings, ScanCoverage, UnreadChat, UnreadMessage } from "~types"
+import { MAX_CHATS, MAX_MESSAGES, MAX_MESSAGE_LENGTH } from "./protocol"
+import { getWindowMs } from "./settings"
+import type { ScanCoverage, ScanData, ScanMode, TimeWindow, UnreadChat, UnreadMessage } from "../types"
 
 type CandidateChat = {
   element: HTMLElement
   title: HTMLElement
   name: string
   unreadCount: number
+  chatKey?: string
+  ambiguous: boolean
 }
 
 const CHAT_ROWS = '[role="row"], [role="listitem"], [data-testid="cell-frame-container"]'
@@ -16,53 +19,56 @@ const REPLY_PREVIEW = "[data-testid='quoted-message'], [data-testid='quoted-mess
 const UNREAD_BADGE = '[aria-label*="unread" i], [data-icon="unread-count"], [data-testid="icon-unread-count"], [data-testid="unread-count"]'
 const CHAT_LOAD_TIMEOUT_MS = 5000
 
-export async function scanUnreadChats(settings: BrieferSettings): Promise<{ chats: UnreadChat[]; coverage: ScanCoverage }> {
+export async function scanUnreadChats(window: TimeWindow, mode: ScanMode, signal: AbortSignal): Promise<ScanData | { code: "not-ready" }> {
   const sidebar = document.querySelector<HTMLElement>("#pane-side, [aria-label='Chat list']")
-  if (!sidebar) {
-    throw new Error("WhatsApp’s Chats list isn’t ready. If WhatsApp is stuck loading, refresh the tab and wait until chats are visible before scanning.")
-  }
-
+  if (!sidebar) return { code: "not-ready" }
   const candidates = findUnreadChatCandidates(sidebar)
   const chats: UnreadChat[] = []
-  const coverage: ScanCoverage = { skippedChats: 0, uncapturedMessages: 0, undatedMessages: 0 }
-  const minTime = Date.now() - getWindowMs(settings.timeWindow)
+  const coverage: ScanCoverage = {
+    visibleUnreadChats: candidates.length,
+    visibleUnreadCount: candidates.reduce((total, candidate) => total + candidate.unreadCount, 0),
+    skippedChats: 0, uncapturedMessages: 0, undatedMessages: 0
+  }
+  if (mode === "preview") return { chats, coverage }
 
-  for (const [index, original] of candidates.entries()) {
-    let candidate = original
-    if (!original.element.isConnected || !original.element.contains(original.title) ||
-      getChatTitle(original.element)?.name !== original.name) {
-      const matches = findUnreadChatCandidates(sidebar).filter(({ name }) => name === original.name)
-      if (matches.length === 1 && candidates.filter(({ name }) => name === original.name).length === 1) {
-        candidate = { ...matches[0], unreadCount: original.unreadCount }
-      }
-    }
-    if (!candidate.element.isConnected || !candidate.element.contains(candidate.title) ||
-      getChatTitle(candidate.element)?.name !== candidate.name) {
+  const now = Date.now()
+  const minTime = now - getWindowMs(window)
+  const deadline = now + 25_000
+  for (const [index, candidate] of candidates.entries()) {
+    signal.throwIfAborted()
+    if (index >= MAX_CHATS || Date.now() >= deadline || !candidate.element.isConnected ||
+      !candidate.element.contains(candidate.title) || getChatTitle(candidate.element)?.node !== candidate.title ||
+      getChatTitle(candidate.element)?.name !== candidate.name || rowChatKey(candidate.element) !== candidate.chatKey ||
+      getUnreadCount(candidate.element) !== candidate.unreadCount ||
+      (candidate.ambiguous && !candidate.chatKey)) {
       coverage.skippedChats++
+      coverage.uncapturedMessages += candidate.unreadCount
       continue
     }
 
-    const conversation = await openConversation(candidate)
+    const conversation = await openConversation(candidate, signal, deadline)
     if (!conversation) {
       coverage.skippedChats++
+      coverage.uncapturedMessages += candidate.unreadCount
       continue
     }
 
-    const incoming = getMessageRoots(conversation).filter((node) => !node.closest(".message-out"))
-    const unreadNodes = incoming.slice(-candidate.unreadCount)
+    const incoming = getMessageRoots(conversation).filter((node) =>
+      !node.closest(".message-out") && (node.matches(".message-in") || messageId(node)?.startsWith("false_")))
+    const unreadNodes = incoming.slice(-Math.min(candidate.unreadCount, MAX_MESSAGES))
     const unread = unreadNodes.map(parseMessageNode).filter(isMessage)
     coverage.uncapturedMessages += candidate.unreadCount - unread.length
 
     const messages = unread.filter((message) => {
-      if (settings.timeWindow === "all") return true
-      if (message.parsedAt !== undefined) return message.parsedAt >= minTime
+      if (window === "all") return true
+      if (message.parsedAt !== undefined) return message.parsedAt >= minTime && message.parsedAt <= now + 60_000
       coverage.undatedMessages++
       return false
     })
     if (!messages.length) continue
 
     chats.push({
-      id: `${index}:${candidate.name}`,
+      id: "chat-" + (index + 1),
       name: candidate.name,
       kind: detectChatKind(conversation, unreadNodes, unread),
       unreadCount: messages.length,
@@ -70,39 +76,49 @@ export async function scanUnreadChats(settings: BrieferSettings): Promise<{ chat
       messages
     })
   }
-
-  if (candidates.length > 0 && coverage.skippedChats === candidates.length) {
-    const noun = candidates.length === 1 ? "chat" : "chats"
-    throw new Error(`Found ${candidates.length} unread ${noun}, but WhatsApp didn’t load or confirm any of them. Keep WhatsApp Web in view and let the scan switch chats.`)
-  }
   return { chats, coverage }
 }
 
 function findUnreadChatCandidates(sidebar: HTMLElement): CandidateChat[] {
-  return [...sidebar.querySelectorAll<HTMLElement>(CHAT_ROWS)].flatMap((element) => {
-    if (element.parentElement?.closest(CHAT_ROWS)?.closest("#pane-side, [aria-label='Chat list']") === sidebar) return []
-
-    const title = getChatTitle(element)
-    const badge = element.querySelector<HTMLElement>(UNREAD_BADGE)
-    if (!title || !badge) return []
-
-    const countText = badge.getAttribute("aria-label") ?? badge.textContent ?? ""
-    const unreadCount = Number(countText.match(/[0-9]+/)?.[0] ?? 0)
-    return Number.isSafeInteger(unreadCount) && unreadCount > 0
-      ? [{ element, title: title.node, name: title.name, unreadCount }]
-      : []
+  const rows = [...sidebar.querySelectorAll<HTMLElement>(CHAT_ROWS)].filter((row) =>
+    !row.parentElement?.closest(CHAT_ROWS)?.closest("#pane-side, [aria-label='Chat list']") &&
+    row.getClientRects().length > 0 && getComputedStyle(row).visibility === "visible")
+  const titles = rows.map((element) => ({ element, title: getChatTitle(element) }))
+  const frequencies = new Map<string, number>()
+  for (const { title } of titles) {
+    if (title) frequencies.set(title.name, (frequencies.get(title.name) ?? 0) + 1)
+  }
+  return titles.flatMap(({ element, title }) => {
+    const unreadCount = getUnreadCount(element)
+    return title && unreadCount ? [{
+      element, title: title.node, name: title.name, unreadCount,
+      chatKey: rowChatKey(element), ambiguous: (frequencies.get(title.name) ?? 0) > 1
+    }] : []
   })
+}
+
+function getUnreadCount(row: HTMLElement): number {
+  const badge = row.querySelector<HTMLElement>(UNREAD_BADGE)
+  const label = badge?.getAttribute("aria-label") ?? ""
+  const count = Number(label.match(/^\s*([0-9]+)\s+unread\b/i)?.[1] ??
+    badge?.textContent?.trim().match(/^[0-9]+$/)?.[0])
+  return Number.isSafeInteger(count) && count > 0 && count <= 100_000 ? count : 0
+}
+
+function rowChatKey(row: HTMLElement): string | undefined {
+  const key = row.getAttribute("data-id") ?? row.getAttribute("data-chat-id")
+  return key?.match(/^[\w.-]+@(?:c\.us|s\.whatsapp\.net|lid|g\.us)$/i)?.[0]
 }
 
 function getChatTitle(row: HTMLElement): { node: HTMLElement; name: string } | undefined {
   const node = row.querySelector<HTMLElement>('[data-testid="cell-frame-title"] [title], [data-testid="cell-frame-title"][title]') ??
     row.querySelector<HTMLElement>('span[title], [dir="auto"][title]')
   const name = normalizeTitle(node?.getAttribute("title"))
-  if (node && name) return { node, name }
+  if (node && name && !node.closest("a[href], button, [contenteditable]")) return { node, name }
 }
 
 function normalizeTitle(value: string | null | undefined): string {
-  return (value ?? "").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim()
+  return (value ?? "").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim().slice(0, 160)
 }
 
 function conversationName(conversation: HTMLElement): string | undefined {
@@ -116,28 +132,37 @@ function isSelectedChat(candidate: CandidateChat): boolean {
   return candidate.element.matches(selected) || Boolean(candidate.element.querySelector(selected))
 }
 
-async function openConversation(candidate: CandidateChat): Promise<HTMLElement | undefined> {
+function matchesIdentity(candidate: CandidateChat, messages: HTMLElement[]): boolean {
+  if (!candidate.chatKey) return !candidate.ambiguous
+  const keys = messages.map((node) => messageId(node)?.match(/^(?:true|false)_([^_]+)_/)?.[1]).filter(Boolean)
+  if (!keys.length) return !candidate.ambiguous
+  return keys.every((key) => key === candidate.chatKey)
+}
+
+async function openConversation(candidate: CandidateChat, signal: AbortSignal, scanDeadline: number): Promise<HTMLElement | undefined> {
   const before = document.querySelector<HTMLElement>(CONVERSATION)
   const previousMessages = new Map((before ? getMessageRoots(before) : []).map((node) => [node, messageId(node)]))
   const previousIds = new Set(previousMessages.values())
   const previousName = before && conversationName(before)
-  if (before && previousName === candidate.name && isSelectedChat(candidate) && previousMessages.size) return before
+  if (before && previousName === candidate.name && isSelectedChat(candidate) && previousMessages.size &&
+    matchesIdentity(candidate, [...previousMessages.keys()])) return before
 
   // WhatsApp chat rows can listen on mouse down as well as click.
   for (const type of ["mousedown", "mouseup"]) {
     candidate.title.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, button: 0 }))
   }
   candidate.title.click()
-  const deadline = Date.now() + CHAT_LOAD_TIMEOUT_MS
+  const deadline = Math.min(scanDeadline, Date.now() + CHAT_LOAD_TIMEOUT_MS)
   let lastMessage: HTMLElement | undefined
   let lastMessageId: string | undefined
   let lastCount = 0
   let stableSince = Date.now()
 
   while (Date.now() < deadline) {
+    signal.throwIfAborted()
     const conversation = document.querySelector<HTMLElement>(CONVERSATION)
     const name = conversation && conversationName(conversation)
-    if (conversation && (name === candidate.name || (!name && isSelectedChat(candidate)))) {
+    if (conversation && name === candidate.name) {
       const messages = getMessageRoots(conversation)
       const last = messages.at(-1)
       const lastId = last && messageId(last)
@@ -151,7 +176,7 @@ async function openConversation(candidate: CandidateChat): Promise<HTMLElement |
         const id = messageId(node)
         return id ? previousIds.has(id) : previousMessages.has(node)
       })
-      if (last && !hasStaleMessages && Date.now() - stableSince >= 250) {
+      if (last && !hasStaleMessages && matchesIdentity(candidate, messages) && Date.now() - stableSince >= 250) {
         return conversation
       }
     }
@@ -181,16 +206,30 @@ function parseMessageNode(node: HTMLElement): UnreadMessage | undefined {
   const textScope = metadata ?? node
   const body = [...textScope.querySelectorAll<HTMLElement>(".selectable-text, [data-testid='msg-text']")]
     .find((element) => !element.closest(REPLY_PREVIEW))
-  const text = (body?.innerText || body?.textContent || "").replace(/\s+/g, " ").trim()
+  const text = body ? messageText(body) : ""
   const content = text || getAttachmentLabel(node)
   if (!content) return
 
   return {
     sender: normalizeTitle(match?.[2]) || undefined,
     text: content,
-    timestamp: match?.[1],
+    timestamp: match?.[1].slice(0, 100),
     parsedAt: match ? parseWhatsAppDate(match[1]) : undefined
   }
+}
+
+function messageText(body: HTMLElement): string {
+  // Walk text only. Ignore markup with side effects and quoted reply bodies.
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) => node.parentElement?.closest(
+      REPLY_PREVIEW + ", script, style, template, iframe, object, svg, [hidden], [aria-hidden='true']"
+    ) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+  })
+  let content = ""
+  while (walker.nextNode() && content.length < MAX_MESSAGE_LENGTH) {
+    content += (walker.currentNode.textContent ?? "").slice(0, MAX_MESSAGE_LENGTH - content.length)
+  }
+  return content.replace(/\s+/g, " ").trim()
 }
 
 function getAttachmentLabel(node: HTMLElement): string | undefined {
@@ -211,7 +250,13 @@ function parseWhatsAppDate(timestamp: string): number | undefined {
 
   const [, first, middle, last] = date
   const locale = document.documentElement.lang || navigator.language
-  const monthFirst = new Intl.DateTimeFormat(locale).formatToParts(new Date(2000, 10, 22))
+  let format: Intl.DateTimeFormat
+  try {
+    format = new Intl.DateTimeFormat(locale)
+  } catch {
+    return undefined
+  }
+  const monthFirst = format.formatToParts(new Date(2000, 10, 22))
     .find((part) => part.type === "month" || part.type === "day")?.type === "month"
   const yearFirst = first.length === 4
   const useMonthFirst = Number(first) <= 12 && (Number(middle) > 12 || monthFirst)

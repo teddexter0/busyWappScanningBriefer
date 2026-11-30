@@ -1,6 +1,6 @@
 {
   "name": "scanningbriefer",
-  "displayName": "Scanning Briefer",
+  "displayName": "BusyWapp",
   "version": "0.1.0",
   "description": "A local-first WhatsApp Web unread briefing Chrome extension.",
   "author": "Ted",
@@ -10,16 +10,19 @@
     "dev": "plasmo dev",
     "build": "plasmo build",
     "package": "plasmo package",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/unit.test.cjs",
+    "test:browser": "node tests/browser.mjs",
+    "test:manifest": "node --test tests/manifest.test.cjs",
+    "audit:deps": "pnpm audit --audit-level high"
   },
   "dependencies": {
-    "@plasmohq/storage": "^1.15.0",
     "lucide-react": "^0.468.0",
-    "plasmo": "^0.90.5",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "plasmo": "^0.90.5",
     "@types/chrome": "^0.0.268",
     "@types/node": "^20.14.10",
     "@types/react": "^18.3.3",
@@ -29,14 +32,30 @@
     "tailwindcss": "^3.4.4",
     "typescript": "^5.5.3"
   },
+  "pnpm": {
+    "overrides": {
+      "browserslist": "4.28.7",
+      "content-security-policy-parser": "0.6.0",
+      "esbuild": "0.25.12",
+      "immutable": "5.1.8",
+      "js-yaml": "4.3.2",
+      "msgpackr": "1.11.12",
+      "nanoid@<3.3.18": "3.3.18",
+      "postcss": "8.5.18",
+      "sharp": "0.35.5",
+      "source-map-js": "1.2.2",
+      "svgo@2": "2.8.4",
+      "vue": "3.5.42"
+    }
+  },
   "manifest": {
-    "name": "Scanning Briefer",
-    "permissions": [
-      "storage"
-    ],
-    "host_permissions": [
-      "https://web.whatsapp.com/*",
-      "http://127.0.0.1:11434/*"
-    ]
+    "name": "BusyWapp",
+    "minimum_chrome_version": "127",
+    "permissions": ["storage", "alarms"],
+    "host_permissions": ["https://web.whatsapp.com/*"],
+    "optional_host_permissions": ["http://127.0.0.1:11434/*"],
+    "content_security_policy": {
+      "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src http://127.0.0.1:11434; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    }
   }
 }

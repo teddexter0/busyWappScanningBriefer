@@ -1,5 +1,5 @@
-export type TimeWindow = "all" | "1h" | "3h" | "6h" | "24h" | "7d"
 
+export type TimeWindow = "all" | "1h" | "3h" | "6h" | "24h" | "7d"
 export type SummaryLength = "short" | "standard" | "detailed"
 
 export type BrieferSettings = {
@@ -10,6 +10,9 @@ export type BrieferSettings = {
   summaryLength: SummaryLength
   offlineMode: boolean
   ollamaModel: string
+  retention: "session" | "persistent"
+  retentionHours: 1 | 24 | 168
+  anonymizeNames: boolean
 }
 
 export type UnreadMessage = {
@@ -44,6 +47,8 @@ export type ChatSummary = {
 }
 
 export type ScanCoverage = {
+  visibleUnreadChats: number
+  visibleUnreadCount: number
   skippedChats: number
   uncapturedMessages: number
   undatedMessages: number
@@ -55,22 +60,13 @@ export type Briefing = {
   summaries: ChatSummary[]
   script: string
   source: "ollama" | "fallback" | "mixed"
-  coverage?: ScanCoverage
+  coverage: ScanCoverage
+  ollamaFallback?: boolean
 }
 
-export type SummarizeRequest = {
-  type: "SCANNING_BRIEFER_SUMMARIZE"
-  settings: BrieferSettings
-}
-
-export type SummarizeResponse = {
-  ok: boolean
-  briefing?: Briefing
-  error?: string
-}
-
-export type LocalGenerateRequest = {
-  type: "SCANNING_BRIEFER_GENERATE"
-  model: string
-  prompt: string
-}
+export type ScanMode = "preview" | "full"
+export type ScanData = { chats: UnreadChat[]; coverage: ScanCoverage }
+export type ScanResult =
+  | { ok: false; error: string }
+  | { ok: true; mode: "preview"; coverage: ScanCoverage }
+  | { ok: true; mode: "full" }
