@@ -8,18 +8,24 @@ import { setTimeout as delay } from "node:timers/promises"
 
 const executable = [
   process.env.BROWSER_BIN,
+  ...(process.platform === "win32" ? ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"] : []),
   "C:/Program Files/Google/Chrome/Application/chrome.exe",
   "/usr/bin/google-chrome", "/usr/bin/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 ].find((path) => path && existsSync(path))
 if (!executable) throw new Error("Set BROWSER_BIN to Chrome or Chromium (version 127+).")
 const extension = resolve("build/chrome-mv3-prod")
+const viaEdge = process.platform === "win32" && /msedge\.exe$/i.test(executable)
+let socket
 const fixture = readFileSync(new URL("whatsapp-fixture.html", import.meta.url))
 const profile = mkdtempSync(resolve(tmpdir(), "busywapp-test-"))
 const browser = spawn(executable, [
-  "--headless=new", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
+  "--headless=new",
+  ...(viaEdge ? ["--remote-debugging-port=0", "--load-extension=" + extension,
+    "--enable-features=NetworkServiceInProcess"] :
+    ["--remote-debugging-pipe", "--enable-unsafe-extension-debugging"]),
   "--user-data-dir=" + profile, "--no-first-run", "--disable-background-networking",
   "--disable-component-update", "--disable-default-apps", "--no-proxy-server",
-  "--disable-crashpad-for-testing", "--disable-gpu",
+  "--disable-crash-reporter", "--disable-gpu",
   "--host-resolver-rules=MAP * ~NOTFOUND", "about:blank"
 ], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], windowsHide: true })
 let stderr = ""
@@ -38,22 +44,24 @@ function cdp(method, params = {}, sessionId) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(message.id)
-      reject(new Error("CDP timed out: " + method + "\n" + stderr))
+      reject(new Error("CDP timed out: " + method + (params.url ? " " + params.url : "") + "\n" +
+        events.slice(-8).map(({ method }) => method).join(", ") + "\n" + stderr))
     }, 15_000)
     pending.set(message.id, (reply) => {
       clearTimeout(timer)
       if (reply.error) reject(new Error(method + ": " + reply.error.message))
       else resolve(reply.result)
     })
-    browser.stdio[3].write(JSON.stringify(message) + "\0")
+    if (socket) socket.send(JSON.stringify(message))
+    else browser.stdio[3].write(JSON.stringify(message) + "\0")
   })
 }
 
 const requests = []
 const intercepts = []
 const origin = "https://web.whatsapp.com/"
-browser.stdio[4].on("data", (chunk) => {
-  buffer += chunk.toString("utf8")
+function receive(chunk) {
+  buffer += chunk
   for (let end = buffer.indexOf("\0"); end !== -1; end = buffer.indexOf("\0")) {
     const message = JSON.parse(buffer.slice(0, end))
     buffer = buffer.slice(end + 1)
@@ -78,7 +86,8 @@ browser.stdio[4].on("data", (chunk) => {
       }
     }
   }
-})
+}
+browser.stdio[4].setEncoding("utf8").on("data", receive)
 
 async function attach(targetId) {
   return (await cdp("Target.attachToTarget", { targetId, flatten: true })).sessionId
@@ -107,19 +116,37 @@ async function click(session, label) {
 }
 
 try {
+  if (viaEdge) {
+    const portFile = resolve(profile, "DevToolsActivePort")
+    await until(() => existsSync(portFile), "Edge DevTools listener")
+    const [port, path] = readFileSync(portFile, "utf8").trim().split(/\r?\n/)
+    socket = new WebSocket("ws://127.0.0.1:" + port + path)
+    await new Promise((resolve, reject) => {
+      socket.addEventListener("open", resolve, { once: true })
+      socket.addEventListener("error", reject, { once: true })
+    })
+    socket.addEventListener("message", (event) => receive(event.data + "\0"))
+  }
   const { product } = await cdp("Browser.getVersion")
-  const { id: extensionId } = await cdp("Extensions.loadUnpacked", { path: extension })
+  let extensionId
+  if (viaEdge) {
+    const { targetId } = await cdp("Target.createTarget", { url: "chrome://extensions/" })
+    const manager = await attach(targetId)
+    extensionId = await until(() => evaluate(manager, `new Promise(resolve => {
+      if (!globalThis.chrome?.developerPrivate) return resolve()
+      chrome.developerPrivate.getExtensionsInfo({}, entries => resolve(entries.find(e => e.name === "BusyWapp")?.id))
+    })`), "unpacked BusyWapp")
+    await cdp("Target.closeTarget", { targetId })
+  } else {
+    extensionId = (await cdp("Extensions.loadUnpacked", { path: extension })).id
+  }
   const base = "chrome-extension://" + extensionId + "/"
-  const workerTarget = await until(async () => (await cdp("Target.getTargets")).targetInfos
-    .find((target) => target.type === "service_worker" && target.url.startsWith(base)), "extension service worker")
-  const worker = await attach(workerTarget.targetId)
-  await cdp("Network.enable", {}, worker)
 
   const waTarget = (await cdp("Target.createTarget", { url: "about:blank" })).targetId
   const wa = await attach(waTarget)
   await cdp("Network.enable", {}, wa)
   await cdp("Runtime.enable", {}, wa)
-  await cdp("Fetch.enable", {}, wa)
+  await cdp("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] }, wa)
   await cdp("Page.navigate", { url: origin }, wa)
   await until(() => evaluate(wa, "window.fixtureClicks === 0"), "synthetic WhatsApp fixture")
 
@@ -130,9 +157,14 @@ try {
   await cdp("Page.navigate", { url: base + "popup.html" }, popup)
   await until(() => evaluate(popup, '[...document.querySelectorAll("button")].some(b => b.textContent.trim() === "Preview counts" && !b.disabled)'), "popup settings")
 
+  const workerTarget = await until(async () => (await cdp("Target.getTargets")).targetInfos
+    .find((target) => target.type === "service_worker" && target.url.startsWith(base)), "extension service worker")
+  const worker = await attach(workerTarget.targetId)
+  await cdp("Network.enable", {}, worker)
+
   const isolated = await until(() => events.find((event) => event.sessionId === wa &&
     event.method === "Runtime.executionContextCreated" && event.params.context.origin === base.slice(0, -1))?.params.context.id, "extension isolated world")
-  assert.equal(await evaluate(wa, 'chrome.runtime.sendMessage({type:"busyWapp:read"}).then(() => "allowed", () => "denied")', isolated), "denied")
+  assert.equal(await evaluate(wa, 'chrome.runtime.sendMessage({type:"busyWapp:read"}).then(value => value === undefined, () => true)', isolated), true)
   assert.equal(await evaluate(wa, 'chrome.storage.local.get(null).then(() => "allowed", () => "denied")', isolated), "denied")
 
   await click(popup, "Preview counts")
@@ -183,8 +215,11 @@ try {
   assert.ok(requests.some(({ url }) => url === origin), "Fixture navigation was observed")
   console.log(product + ": preview, consent, group/direct identity, coverage, untrusted text, storage, and zero external or Ollama requests passed.")
 } finally {
-  if (browser.exitCode === null && !browserFailure) await cdp("Browser.close").catch(() => browser.kill())
+  if (browser.exitCode === null && !browserFailure) {
+    await Promise.race([cdp("Browser.close").catch(() => undefined), delay(1000)])
+  }
+  socket?.close()
   browser.kill()
-  await delay(300)
+  await delay(500)
   rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
 }

@@ -39,7 +39,7 @@ pnpm test:browser
 pnpm audit:deps
 ```
 
-Set `BROWSER_BIN` if Chrome or Chromium is installed in a different location. The browser test loads the production extension into a temporary profile and intercepts WhatsApp Web with an entirely synthetic fixture. It observes network activity from the fixture, popup and extension worker. The browser binary must support the DevTools pipe and `Extensions.loadUnpacked`. Dependency vulnerability checks require access to npm’s advisory service.
+Set `BROWSER_BIN` if Chrome or Chromium is installed in a different location. The browser test loads the production extension into a temporary profile and intercepts WhatsApp Web with an entirely synthetic fixture. It observes network activity from the fixture, popup and extension worker. The browser test uses Microsoft Edge with a temporary debugging listener on Windows, and the DevTools pipe with `Extensions.loadUnpacked` on other platforms. Dependency vulnerability checks require access to npm’s advisory service.
 
 - [Privacy policy and data flow](docs/PRIVACY.md)
 - [Threat model and verification scope](docs/SECURITY.md)
