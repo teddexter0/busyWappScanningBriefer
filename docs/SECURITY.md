@@ -1,0 +1,29 @@
+
+# BusyWapp security threat model
+
+## Trust boundaries
+
+WhatsApp page markup and content are untrusted inputs. The page can affect which rendered messages are available and can observe chat-opening effects. The isolated scraper has no direct access to briefing storage or generation. The extension service worker and extension-origin UI handle private data. Chromium, the operating system, and optional user-installed Ollama are separate trust dependencies.
+
+| Risk | Control | Residual exposure |
+| --- | --- | --- |
+| Page scripts read an extension briefing | Display and narration run in an extension-origin popup. The overlay includes a static launcher and only its CSS is web-accessible at the WhatsApp origin. | WhatsApp and extensions with separate access can already see the page’s rendered chat data. A compromised browser/OS is outside this boundary. |
+| Forged runtime messages | Validate extension ID, top frame and exact extension page/worker URLs. WhatsApp content can request the popup only. The worker sends bounded, typed capture commands to the active WhatsApp top frame. The worker checks that scan replies match the request mode. | A compromised packaged extension context can abuse its own privileges. |
+| HTML injection, links or prompt injection | Read selected DOM text, skip quoted and non-content markup, and use React text rendering. No automatic link opening, media fetching, model tools or WhatsApp sending. Prompts use a fixed system instruction and JSON-encoded text records. | Model summaries and heuristic suggestions can be inaccurate or repeat misleading content. A prompt instruction is a quality safeguard, not a sandbox. |
+| Transcript egress or accidental cloud inference | Default extractive path makes no inference requests. Optional host grant, extension CSP, fixed loopback URL, no redirects, no credentials, abortable requests and model/cloud preflight. | Loopback proves the request’s destination, not the daemon’s identity or downstream behavior. A proxy, compromised daemon, model swap or system network policy can invalidate those assumptions. |
+| Persistent private records | Session storage by default, explicit persistent retention, one alarm plus expiration checks, trusted storage contexts, purge legacy data, cancel active scans and serialize writes/clears. | Browser/OS access and backups may expose local data. Removal is logical deletion, not forensic erasure. Captured excerpts may still be sensitive. |
+| Wrong chat or false sense of coverage | Verify header and fresh message nodes, use observed DOM chat identifiers when available, skip ambiguous duplicate titles without verifiable identifiers, and report missing/skipped/undated counts. | DOM evidence is incomplete. Parsed time format depends on the page locale. A WhatsApp DOM change, manually marked unread, a changing badge or virtualized list can affect coverage and the inferred unread boundary. |
+| Read receipts without understanding | Full scan requires fresh consent, and count preview avoids opening chats. BusyWapp never retries by marking a conversation unread. | Opening chats can immediately clear their unread badges and cause receipts. Cancelling or clearing cannot reverse actions already taken in WhatsApp. |
+| Sensitive audio | Use a browser-reporting local voice only, stop on popup dismissal, setting/briefing changes and clear. | Device-level voice implementation and nearby listeners are outside the extension’s control. |
+| Excessive privileges / supply chain | Inspect built MV3 manifest. Required permissions are storage, alarms and the WhatsApp Web host. Ollama loopback is optional. No remote code, external messaging, broad host access, native messaging or account integration. | Plasmo and transitive packages remain build-time dependencies. Build and dependency-audit tooling needs separate review. |
+
+## Ollama verification
+
+Before each generation, the worker requires the daemon’s GET `/api/status` to report `cloud.disabled: true` and an environment/configuration source. It checks the exact model and digest/size metadata in `/api/tags`, then requires a local GGUF blob path and completion capability in `/api/show`, with no remote model/host metadata. Missing fields, cloud mode, unknown versions, redirects, response errors and the overall timeout cause extractive fallback. The daemon receives no message text until those checks pass. BusyWapp never requests model pulls, cloud routes or web tools. Use `OLLAMA_NO_CLOUD=1` and block the daemon’s outbound network when you need stronger assurance. The daemon’s API is a self-report, not process identity or OS-enforced egress attestation. [Ollama configuration](https://docs.ollama.com/faq) · [Cloud-status client and response schema](https://github.com/ollama/ollama/blob/main/api/client.go) · [Local model listing](https://docs.ollama.com/api/tags)
+
+## Verification scope
+
+- Unit tests exercise sender/scope validation, mandatory consent, local-only synthesis, batching and cancellation-related behavior, settings migration, name aliasing, retention/expiration and prompt/Ollama paths.
+- The production manifest check inspects the generated permissions, CSP, isolation, web-accessible resources and shipping files.
+- The browser test runs against a synthetic WhatsApp DOM in a disposable Chromium profile. It checks consent, partial capture, duplicate names, date filtering, untrusted content, storage and observed HTTP requests across the page, popup and worker. The fixture provides no evidence about real WhatsApp layouts or receipt behavior.
+- `pnpm audit:deps` queries the npm advisory service. The existing Plasmo toolchain pins esbuild 0.18.20 transitively, in the affected range of a development-server advisory. Esbuild is a build tool, and the packaged extension has no esbuild development server. Use the production build for testing and distribution. [esbuild advisory](https://github.com/advisories/GHSA-67mh-4wv8-2f99)

@@ -1,4 +1,4 @@
-import type { Briefing, BrieferSettings, ChatSummary, ScanCoverage } from "~types"
+import type { Briefing, BrieferSettings, ChatSummary, ScanCoverage } from "../types"
 
 export function buildBriefing(
   summaries: ChatSummary[],
@@ -15,8 +15,8 @@ export function buildBriefing(
 
   const totalUnread = summaries.reduce((total, item) => total + item.unreadCount, 0)
   const intro = summaries.length === 0
-    ? `Hey Ted, I couldn't find unread messages to summarize${scope}.`
-    : `Hey Ted, I captured ${totalUnread} unread ${totalUnread === 1 ? "message" : "messages"} across ${summaries.length} ${summaries.length === 1 ? "conversation" : "conversations"}${scope}.`
+    ? `I couldn't find unread messages to summarize${scope}.`
+    : `I captured ${totalUnread} unread ${totalUnread === 1 ? "message" : "messages"} across ${summaries.length} ${summaries.length === 1 ? "conversation" : "conversations"}${scope}.`
   const lines = summaries.map((item) => {
     const heading = summaryHeading(item)
     if (!item.details) return `${heading}. ${item.summary}`
@@ -64,10 +64,11 @@ export function summaryHeading(item: ChatSummary): string {
 
 export function describeCoverage(briefing: Briefing): string[] {
   const coverage = briefing.coverage
-  if (!coverage) return []
 
-  const notes = []
-  if (coverage.skippedChats) notes.push(`Chats that couldn't be opened or verified: ${coverage.skippedChats}.`)
+  const notes = [
+    `Visible unread badges showed ${coverage.visibleUnreadCount} across ${coverage.visibleUnreadChats} chats. Captured messages are estimated from loaded incoming messages.`
+  ]
+  if (coverage.skippedChats) notes.push(`Chats skipped or unable to verify: ${coverage.skippedChats}.`)
   if (coverage.uncapturedMessages) notes.push(`Unread messages that couldn't be captured: ${coverage.uncapturedMessages}.`)
   if (coverage.undatedMessages) notes.push(`Messages left out because their timestamps couldn't be read: ${coverage.undatedMessages}.`)
   return notes

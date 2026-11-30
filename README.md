@@ -1,39 +1,46 @@
-# Scanning Briefer
 
-Scanning Briefer is a Chrome and Edge extension for WhatsApp Web. It reads unread messages from the current chat list and builds a short briefing on your computer.
+# BusyWapp
 
-## Features
+BusyWapp is a Chrome and Edge extension for briefing unread direct and group conversations in WhatsApp Web. The default is an on-device extractive summary and browser-session storage. Narration uses an installed voice reported as local by the browser.
 
-- **Summarize Unreads** launcher in WhatsApp Web's left navigation rail
-- Defaults to all unread messages, with optional 1 hour, 3 hour, 6 hour, 24 hour, and 7 day windows
-- Sender names, key points in conversation order, and message times when available
-- An estimated priority and suggested next step for each unread conversation
-- Spoken roll-up with offline browser voices and speed control
-- The most recent briefing is saved on this device and can be cleared from the popup
-- Optional local model through Ollama at `http://127.0.0.1:11434`
-- Extractive fallback when Ollama is unavailable
-- Coverage notes for chats or messages that couldn't be read
+## Install from source
 
-## Install and run
+Use Node 22, pnpm 10 and Chromium 127 or later.
 
-```bash
+```sh
 pnpm install --frozen-lockfile
 pnpm build
 ```
 
-1. Open `chrome://extensions` or `edge://extensions` and turn on Developer mode.
-2. Select **Load unpacked** and choose `build/chrome-mv3-prod`. If you already have the extension installed from that folder, select **Reload** on its card.
-3. Open or refresh [WhatsApp Web](https://web.whatsapp.com/) and wait for the Chats list to load. Select **Unread** in WhatsApp to bring more unread conversations into the rendered list.
-4. Click the speaker icon in WhatsApp's left rail or **Summarize Unreads** in the browser extension popup. The popup also works when the WhatsApp layout has no room for the rail button. To set a time window before scanning, select it in the popup first. The popup shows the last saved briefing.
+Open the browser’s Extensions page, enable developer mode and load `build/chrome-mv3-prod` as an unpacked extension. Refresh WhatsApp Web after loading or reloading BusyWapp.
 
-Use `pnpm typecheck` to check TypeScript and `pnpm dev` for a development build.
+## Use
 
-## Optional Ollama setup
+- Click the extension icon or the BusyWapp speaker in the WhatsApp rail when there is room for it. Briefings and audio controls live in the extension popup.
+- **Preview counts** shows numeric unread badges in the loaded chat list. It opens no chats and has no time-window filter.
+- **Summarize unreads** shows a read-receipt warning. Confirm **Open chats and scan** to start a full scan. Set the time window beforehand. Keep the WhatsApp tab open and avoid switching its chats during capture.
+- Coverage lists badge counts, captured messages, skipped chats, missing messages and timestamps that could not be read. The WhatsApp **Unread** filter may help bring additional rows into the loaded list before scanning.
+- Change retention, name replacement and voice in Settings. **Clear All Briefing Data** is available in both surfaces.
 
-Briefings use the built-in fallback by default. For generated summaries, install [Ollama](https://ollama.com/download), run `ollama pull llama3.2`, and keep the local server running. Use a downloaded local model. Set `OLLAMA_NO_CLOUD=1` in Ollama to disable cloud features, then turn off **Offline fallback only** in extension settings. If Ollama returns 403, add `chrome-extension://<extension-id>` to its `OLLAMA_ORIGINS` and restart it. Get the extension ID from its card on the browser's extensions page. See the [Ollama configuration guide](https://docs.ollama.com/faq).
+## Optional Ollama
 
-**Offline fallback only** in extension settings skips Ollama. Narration requires an offline voice available to the browser.
+Download a trusted local GGUF model in Ollama before handling WhatsApp content. Set `OLLAMA_NO_CLOUD=1` in the environment of the **Ollama server**, then fully restart the daemon. Ollama also supports `"disable_ollama_cloud": true` in its server settings. Verify the daemon reports cloud disabled and keep it bound to loopback. For additional assurance, block outbound traffic from the daemon after downloading the model and avoid debug request logging.
 
-## Scan coverage
+Enter the model name in BusyWapp Settings, enable local Ollama and grant optional loopback access. BusyWapp uses a fixed endpoint at `http://127.0.0.1:11434`. The daemon must expose the cloud-status endpoint and confirm a downloaded completion-capable GGUF model. Extractive mode covers failures, unsupported server versions and timeouts. See the [privacy policy](docs/PRIVACY.md) and [threat model](docs/SECURITY.md) for the trust assumptions.
 
-The extension scans the chat rows WhatsApp Web has rendered and opens those with unread counts. Opening a chat may mark its messages as read, even when they're outside the chosen time window. Time filters omit messages whose dates cannot be read. Attachment types can be shown in the summary, while attachment contents and voice-note transcripts require separate processing. If WhatsApp changes its page structure, the scanner may need updated selectors.
+## Verification
+
+```sh
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm test:manifest
+pnpm test:browser
+pnpm audit:deps
+```
+
+Set `BROWSER_BIN` if Chrome or Chromium is installed in a different location. The browser test loads the production extension into a temporary profile and intercepts WhatsApp Web with an entirely synthetic fixture. It observes network activity from the fixture, popup and extension worker. The browser binary must support the DevTools pipe and `Extensions.loadUnpacked`. Dependency vulnerability checks require access to npm’s advisory service.
+
+- [Privacy policy and data flow](docs/PRIVACY.md)
+- [Threat model and verification scope](docs/SECURITY.md)
+- [Architecture alternatives](docs/ARCHITECTURES.md)
