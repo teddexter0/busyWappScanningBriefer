@@ -16,13 +16,13 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --no-frozen-lockfile
-      - name: Export refreshed lockfile for this audit
-        run: gzip -c pnpm-lock.yaml | base64 -w 512 | sed 's/^/LOCKFILE-CONTENT /'
+      - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
       - run: pnpm test:manifest
       - run: pnpm test:browser
+      - if: always()
+        run: pnpm audit --prod
       - if: always()
         run: pnpm audit:deps
